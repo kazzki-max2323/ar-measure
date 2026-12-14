@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>カメラ採寸</title>
+<meta name="claude:search" content="スマホで撮った写真から長さを測る採寸ツール。クレジットカードやA4用紙などの基準物を一緒に写し、四隅と測りたい2点をドラッグで合わせると、遠近補正した長さをミリ単位で表示する。荷物の3辺や厚さを記録して、宅配サイズの目安やゆうパケットの厚さ区分を判定できる。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700&family=Noto+Sans+JP:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1513);--ink:light-dark(#122019,#e8efe9);--g:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--mut:light-dark(#5b6b63,#9fb0a7);--line:light-dark(#d9e2dd,#2a3833);--card:light-dark(#f4f7f5,#17201d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Inter Tight","Noto Sans JP",sans-serif;line-height:1.1;margin:0}
+button,select,input{font:inherit;font-size:16px}
+button{min-height:44px;border-radius:10px;border:0;padding:0 16px;font-weight:700;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+.wrap{max-width:900px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--g);color:#fff;padding:20px 0 18px}
+header h1{font-size:clamp(28px,7vw,44px);color:#fff}
+header p{margin:6px 0 0;color:var(--lime);font-size:15px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.bar label.btn{background:var(--coral);color:#fff;display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:10px;font-weight:700;cursor:pointer}
+.bar select{min-height:44px;border-radius:10px;border:0;padding:0 10px;background:var(--lime);color:#122019;max-width:100%}
+#file{position:absolute;width:1px;height:1px;opacity:0}
+</style>
+<header><div class="wrap">
+<h1>カメラ採寸</h1>
+<p>基準物と一緒に撮って、4隅と測る2点を合わせるだけ</p>
+<div class="bar">
+<label class="btn" for="file">写真を撮る・選ぶ</label>
+<input id="file" type="file" accept="image/*" capture="environment">
+<select id="ref" aria-label="基準物">
+<option value="85.6,53.98">カード（クレカ・ポイントカード）</option>
+<option value="297,210">A4用紙</option>
+<option value="148,100">はがき</option>
+<option value="160,76">一万円札</option>
+<option value="custom">自分で入力…</option>
+</select>
+<span id="customBox" hidden><input id="cw" type="number" inputmode="decimal" placeholder="長辺mm" style="width:6.5em;min-height:44px;border-radius:10px;border:0;padding:0 8px"> × <input id="ch" type="number" inputmode="decimal" placeholder="短辺mm" style="width:6.5em;min-height:44px;border-radius:10px;border:0;padding:0 8px"></span>
+</div>
+</div></header>
+
+<style>
+.stage{background:var(--g);padding:0 0 16px}
+#cv{display:block;margin:0 auto;touch-action:none;border-radius:8px;background:#0a2a24}
+#loupe{position:absolute;width:140px;height:140px;border-radius:50%;border:3px solid #fff;box-shadow:0 4px 18px #0008;pointer-events:none;display:none;top:8px;left:8px}
+.cvbox{position:relative}
+.readout{display:flex;justify-content:space-between;align-items:baseline;gap:12px;color:#fff;margin-top:12px;flex-wrap:wrap}
+#val{font-family:"Inter Tight",sans-serif;font-size:clamp(36px,10vw,56px);line-height:1;color:var(--lime)}
+#hint{font-size:14px;color:#cfe3da}
+.empty{color:#cfe3da;text-align:center;padding:56px 16px;border:2px dashed #ffffff40;border-radius:12px}
+.empty b{color:#fff}
+.save{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.save button{background:#fff;color:var(--g)}
+</style>
+<section class="stage"><div class="wrap">
+<div class="cvbox">
+<div id="empty" class="empty"><b>まず写真を用意してください</b><br>測りたい辺と同じ面に、カードなどの基準物を置いて真上（真横）から撮影</div>
+<canvas id="cv" hidden></canvas>
+<canvas id="loupe" width="280" height="280"></canvas>
+</div>
+<div class="readout"><span id="val">— mm</span><span id="hint">黄の①〜④を基準物の四隅に、赤のA・Bを測る両端に</span></div>
+<div class="save" id="save" hidden>
+<button data-k="L">長さに記録</button><button data-k="W">幅に記録</button><button data-k="H">高さ・厚さに記録</button>
+</div>
+</div></section>
+
+<style>
+.res{padding:24px 0}
+.res h2{font-size:24px;margin-bottom:12px}
+.slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.slot{background:var(--card);border-radius:12px;padding:10px}
+.slot span{font-size:13px;color:var(--mut)}
+.slot input{width:100%;border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 8px;background:var(--bg);color:var(--ink)}
+.judge{margin-top:14px;display:grid;gap:8px}
+.j{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:8px;flex-wrap:wrap}
+.j b{font-family:"Inter Tight","Noto Sans JP",sans-serif;font-size:20px}
+.ng{color:var(--coral)}
+.clr{margin-top:12px;background:var(--card);color:var(--ink)}
+.note{font-size:13px;color:var(--mut);margin-top:10px}
+</style>
+<section class="res"><div class="wrap">
+<h2>記録した3辺</h2>
+<div class="slots">
+<label class="slot"><span>長さ (cm)</span><input id="L" type="number" inputmode="decimal" step="0.1"></label>
+<label class="slot"><span>幅 (cm)</span><input id="W" type="number" inputmode="decimal" step="0.1"></label>
+<label class="slot"><span>高さ・厚さ (cm)</span><input id="H" type="number" inputmode="decimal" step="0.1"></label>
+</div>
+<div class="judge" id="judge"></div>
+<button class="clr" id="clr">記録をクリア</button>
+<p class="note">サイズ区分は目安です。料金や上限は各社の最新規定で確認してください。</p>
+</div></section>
+
+<style>
+.tips{background:var(--card);padding:24px 0 40px}
+.tips h2{font-size:22px;margin-bottom:10px}
+.tips ol{padding-left:1.3em;margin:0}
+.tips li{margin-bottom:8px}
+</style>
+<section class="tips"><div class="wrap">
+<h2>精度を上げるコツ</h2>
+<ol>
+<li><b>基準物は測る辺と同じ面に。</b>天面を測るならカードを天面に、高さや厚さを測るならカードを側面に立てて当てる。面がずれると誤差が大きくなります。</li>
+<li><b>正面から、少し離れて撮る。</b>30〜50cm離して1倍か2倍レンズで。広角（0.5倍）はゆがみが出ます。</li>
+<li><b>基準物は大きいほど正確。</b>段ボールにはA4用紙、薄い封筒にはカードがおすすめ。</li>
+<li><b>点を動かすときは拡大鏡を見る。</b>指の動いた分だけ点が動くので、指で隠れません。</li>
+</ol>
+</div></section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d'),lp=$('loupe'),lx=lp.getContext('2d');
+let img=null,iw=0,ih=0,sc=1,pts=[],drag=-1,last=null;
+const names=['1','2','3','4','A','B'];
+
+function refDims(){
+  const v=$('ref').value;
+  if(v==='custom'){const a=+$('cw').value||85.6,b=+$('ch').value||53.98;return[Math.max(a,b),Math.min(a,b)]}
+  return v.split(',').map(Number);
+}
+function solve(A,b){
+  const n=b.length;
+  for(let i=0;i<n;i++){
+    let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;
+    [A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];
+    for(let r=i+1;r<n;r++){const f=A[r][i]/A[i][i];for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}
+  }
+  const x=new Array(n);
+  for(let i=n-1;i>=0;i--){let s=b[i];for(let c=i+1;c<n;c++)s-=A[i][c]*x[c];x[i]=s/A[i][i]}
+  return x;
+}
+function homog(src,dst){
+  const A=[],b=[];
+  for(let i=0;i<4;i++){
+    const[x,y]=src[i],[u,v]=dst[i];
+    A.push([x,y,1,0,0,0,-x*u,-y*u]);b.push(u);
+    A.push([0,0,0,x,y,1,-x*v,-y*v]);b.push(v);
+  }
+  return solve(A,b);
+}
+function apply(h,[x,y]){const w=h[6]*x+h[7]*y+1;return[(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w]}
+const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+
+function measure(){
+  if(!img)return null;
+  const q=pts.slice(0,4);
+  const[lg,sh]=refDims();
+  const hz=d(q[0],q[1])+d(q[3],q[2]),vt=d(q[0],q[3])+d(q[1],q[2]);
+  const[W,H]=hz>=vt?[lg,sh]:[sh,lg];
+  const h=homog(q,[[0,0],[W,0],[W,H],[0,H]]);
+  if(h.some(v=>!isFinite(v)))return null;
+  return d(apply(h,pts[4]),apply(h,pts[5]));
+}
+
+function layout(){
+  if(!img)return;
+  const box=cv.parentElement.clientWidth,maxH=Math.max(320,innerHeight*0.68);
+  sc=Math.min(box/iw,maxH/ih);
+  const w=Math.round(iw*sc),hh=Math.round(ih*sc),r=devicePixelRatio||1;
+  cv.style.width=w+'px';cv.style.height=hh+'px';cv.width=w*r;cv.height=hh*r;
+  ctx.setTransform(r,0,0,r,0,0);draw();
+}
+function draw(){
+  const w=iw*sc,h=ih*sc;
+  ctx.clearRect(0,0,w,h);ctx.drawImage(img,0,0,w,h);
+  const P=pts.map(p=>[p[0]*sc,p[1]*sc]);
+  ctx.lineWidth=2;ctx.strokeStyle='#ffe14a';ctx.fillStyle='#ffe14a33';
+  ctx.beginPath();P.slice(0,4).forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.strokeStyle='#ff6f59';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(...P[4]);ctx.lineTo(...P[5]);ctx.stroke();
+  P.forEach((p,i)=>{
+    const c=i<4?'#ffe14a':'#ff6f59';
+    ctx.beginPath();ctx.arc(p[0],p[1],13,0,7);ctx.fillStyle=c+'aa';ctx.fill();
+    ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();
+    ctx.beginPath();ctx.moveTo(p[0]-5,p[1]);ctx.lineTo(p[0]+5,p[1]);ctx.moveTo(p[0],p[1]-5);ctx.lineTo(p[0],p[1]+5);ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.stroke();
+    ctx.font='bold 13px sans-serif';ctx.fillStyle='#fff';ctx.fillText(names[i],p[0]+15,p[1]-12);
+  });
+  const m=measure();
+  $('val').textContent=m==null?'— mm':m.toFixed(1)+' mm';
+  $('save').hidden=m==null;
+}
+function loupe(i){
+  if(i<0){lp.style.display='none';return}
+  const p=pts[i],Z=5;
+  const reg=280/(Z*sc);
+  lx.clearRect(0,0,280,280);
+  lx.save();lx.beginPath();lx.arc(140,140,140,0,7);lx.clip();
+  lx.fillStyle='#000';lx.fillRect(0,0,280,280);
+  lx.drawImage(img,p[0]-reg/2,p[1]-reg/2,reg,reg,0,0,280,280);
+  lx.strokeStyle=i<4?'#ffe14a':'#ff6f59';lx.lineWidth=2;
+  lx.beginPath();lx.moveTo(140,0);lx.lineTo(140,280);lx.moveTo(0,140);lx.lineTo(280,140);lx.stroke();
+  lx.restore();
+  const left=p[0]*sc<cv.clientWidth/2;
+  lp.style.left=left?'auto':'8px';lp.style.right=left?'8px':'auto';
+  lp.style.display='block';
+}
+function pos(e){const b=cv.getBoundingClientRect();return[(e.clientX-b.left)/sc,(e.clientY-b.top)/sc]}
+cv.addEventListener('pointerdown',e=>{
+  const p=pos(e);let best=-1,bd=48/sc;
+  pts.forEach((q,i)=>{const k=d(p,q);if(k<bd){bd=k;best=i}});
+  if(best<0)return;
+  drag=best;last=p;cv.setPointerCapture(e.pointerId);loupe(drag);e.preventDefault();
+});
+cv.addEventListener('pointermove',e=>{
+  if(drag<0)return;
+  const p=pos(e),q=pts[drag];
+  q[0]=Math.min(iw,Math.max(0,q[0]+(p[0]-last[0])));
+  q[1]=Math.min(ih,Math.max(0,q[1]+(p[1]-last[1])));
+  last=p;draw();loupe(drag);
+});
+const end=()=>{drag=-1;loupe(-1)};
+cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+
+$('file').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;
+  const u=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{
+    const k=Math.min(1,2400/Math.max(im.naturalWidth,im.naturalHeight));
+    const c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    img=c;iw=c.width;ih=c.height;URL.revokeObjectURL(u);
+    const cx=iw/2,cy=ih/2,a=Math.min(iw,ih)*0.18;
+    pts=[[cx-a*1.4,cy-a],[cx+a*1.4,cy-a],[cx+a*1.4,cy+a*0.2],[cx-a*1.4,cy+a*0.2],[cx-a*1.6,cy+a*0.9],[cx+a*1.6,cy+a*0.9]];
+    $('empty').hidden=true;cv.hidden=false;layout();
+  };
+  im.src=u;
+});
+$('ref').addEventListener('change',()=>{$('customBox').hidden=$('ref').value!=='custom';if(img)draw()});
+['cw','ch'].forEach(k=>$(k).addEventListener('input',()=>img&&draw()));
+addEventListener('resize',layout);
+
+const keys=['L','W','H'];
+function store(){try{localStorage.setItem('saisun',JSON.stringify(keys.map(k=>$(k).value)))}catch(e){}}
+try{const s=JSON.parse(localStorage.getItem('saisun')||'null');if(s)keys.forEach((k,i)=>$(k).value=s[i]||'')}catch(e){}
+$('save').addEventListener('click',e=>{
+  const k=e.target.dataset.k;if(!k)return;
+  const m=measure();if(m==null)return;
+  $(k).value=(m/10).toFixed(1);store();judge();
+});
+keys.forEach(k=>$(k).addEventListener('input',()=>{store();judge()}));
+$('clr').addEventListener('click',()=>{keys.forEach(k=>$(k).value='');store();judge()});
+
+function judge(){
+  const v=keys.map(k=>parseFloat($(k).value)).filter(x=>x>0);
+  const out=[];
+  if(v.length===3){
+    const sum=v.reduce((a,b)=>a+b,0),srt=[...v].sort((a,b)=>a-b);
+    const band=[60,80,100,120,140,160,180,200].find(b=>sum<=b);
+    out.push(['3辺合計',sum.toFixed(1)+' cm']);
+    out.push(['宅配サイズ目安',band?band+'サイズ':'200cm超（規格外の可能性）',!band]);
+    const t=srt[0],ok=srt[2]<=34&&sum<=60&&t<=3;
+    const tier=t<=1?'厚さ1cm以内':t<=2?'厚さ2cm以内':'厚さ3cm以内';
+    out.push(['ゆうパケット',ok?tier+'で可':'条件外（長辺34cm・3辺60cm・厚さ3cm）',!ok]);
+  }else if(v.length){
+    out.push(['記録数',v.length+' / 3辺']);
+  }
+  $('judge').innerHTML=out.map(([a,b,ng])=>`<div class="j"><span>${a}</span><b class="${ng?'ng':''}">${b}</b></div>`).join('');
+}
+judge();
+}
+</script>
+</body>
+</html>

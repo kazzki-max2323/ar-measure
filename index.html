@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AR採寸</title>
+<style>
+:root{--g:#00463c;--lime:#e6f5c8;--coral:#ff6f59}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,"Noto Sans JP",sans-serif;background:var(--g);color:#fff}
+.home{max-width:560px;margin:0 auto;padding:28px 18px}
+h1{font-size:34px;margin:0 0 6px}
+.home p{color:var(--lime)}
+button{font:inherit;font-weight:700;min-height:48px;border:0;border-radius:12px;padding:0 18px;cursor:pointer}
+#start{background:var(--coral);color:#fff;width:100%;font-size:18px;margin:14px 0}
+#msg{color:#ffd9d2}
+ol{padding-left:1.2em}li{margin-bottom:6px}
+#ov{display:none;position:fixed;inset:0;pointer-events:none;color:#fff}
+#ov.on{display:block}
+#top{position:absolute;top:0;left:0;right:0;padding:16px;text-align:center;background:linear-gradient(#000a,#0000)}
+#dist{font-size:52px;font-weight:800;line-height:1;color:var(--lime);text-shadow:0 2px 8px #000}
+#guide{font-size:14px;margin-top:6px;text-shadow:0 1px 4px #000}
+#bot{position:absolute;left:0;right:0;bottom:0;padding:12px;background:linear-gradient(#0000,#000c);pointer-events:auto}
+.row{display:flex;gap:8px;margin-bottom:8px}
+.row button{flex:1;background:#fffffff0;color:var(--g);min-width:0;padding:0 6px}
+.row button.on{background:var(--coral);color:#fff}
+#sum{font-size:14px;text-align:center;margin-bottom:8px}
+</style>
+</head>
+<body>
+<div class="home" id="home">
+<h1>AR採寸</h1>
+<p>カメラを向けて、面の上を2回タップするだけ</p>
+<button id="start">ARを開始</button>
+<div id="msg"></div>
+<ol>
+<li>ゆっくりスマホを動かして、床や机を認識させる（白い輪が出ればOK）</li>
+<li>端に輪を合わせてタップ → もう一方の端でタップ</li>
+<li>高さは「高さモード」で、床 → 箱の天面の順にタップ</li>
+<li>「長さ・幅・高さ」に記録すると3辺合計とサイズ目安が出ます</li>
+</ol>
+<p><a href="photo.html" style="color:#fff">ゆうパケットの厚さなど、mm単位で測るなら写真モードへ →</a></p>
+<p style="font-size:13px">誤差は1cm前後が目安。Android の Chrome と「Google Play 開発者サービス（AR）」が必要です。</p>
+</div>
+
+<div id="ov">
+<div id="top"><div id="dist">— cm</div><div id="guide">床や机を映しながら、スマホをゆっくり動かしてください</div></div>
+<div id="bot">
+<div id="sum">長さ — / 幅 — / 高さ —</div>
+<div class="row"><button data-k="0">長さに記録</button><button data-k="1">幅に記録</button><button data-k="2">高さに記録</button></div>
+<div class="row"><button id="vert">高さモード</button><button id="reset">やり直し</button><button id="quit">終了</button></div>
+</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+let renderer,scene,camera,reticle,session,hitSrc=null;
+let pts=[],marks=[],line=null,vertical=false,lastVal=null;
+const rec=[null,null,null];
+
+function setMsg(t){$('msg').textContent=t}
+if(!navigator.xr){setMsg('このブラウザはWebXRに未対応です。Android の Chrome で、https のページとして開いてください。')}
+else navigator.xr.isSessionSupported('immersive-ar').then(ok=>{if(!ok)setMsg('この端末ではARが使えません（ARCore非対応の可能性）。写真モードを使ってください。')});
+
+function dist(a,b){return vertical?Math.abs(a.y-b.y):a.distanceTo(b)}
+function show(m){$('dist').textContent=m==null?'— cm':(m*100).toFixed(1)+' cm'}
+function summary(){
+  const f=v=>v==null?'—':v.toFixed(1);
+  let s=`長さ ${f(rec[0])} / 幅 ${f(rec[1])} / 高さ ${f(rec[2])} cm`;
+  if(rec.every(v=>v!=null)){
+    const sum=rec[0]+rec[1]+rec[2];
+    const band=[60,80,100,120,140,160,180,200].find(b=>sum<=b);
+    s+=`<br><b>3辺合計 ${sum.toFixed(1)}cm → ${band?band+'サイズ目安':'200cm超'}</b>`;
+  }
+  $('sum').innerHTML=s;
+}
+function clear(){
+  marks.forEach(m=>scene.remove(m));marks=[];pts=[];
+  if(line){scene.remove(line);line=null}
+  lastVal=null;show(null);
+}
+function addMark(p){
+  const m=new THREE.Mesh(new THREE.SphereGeometry(0.006,16,16),new THREE.MeshBasicMaterial({color:0xff6f59}));
+  m.position.copy(p);scene.add(m);marks.push(m);
+}
+function setLine(a,b){
+  if(line)scene.remove(line);
+  const end=vertical?new THREE.Vector3(a.x,b.y,a.z):b;
+  line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,end]),new THREE.LineBasicMaterial({color:0xe6f5c8}));
+  scene.add(line);
+}
+
+async function start(){
+  try{
+    session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test','local'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('ov')}});
+  }catch(e){setMsg('ARを開始できませんでした：'+e.message);return}
+  scene=new THREE.Scene();
+  camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,0.01,20);
+  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+  renderer.setPixelRatio(devicePixelRatio);renderer.setSize(innerWidth,innerHeight);
+  renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local');
+  document.body.appendChild(renderer.domElement);
+  reticle=new THREE.Mesh(new THREE.RingGeometry(0.012,0.016,32).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffffff}));
+  reticle.matrixAutoUpdate=false;reticle.visible=false;scene.add(reticle);
+  await renderer.xr.setSession(session);
+  $('ov').classList.add('on');$('home').style.display='none';
+  const vs=await session.requestReferenceSpace('viewer');
+  hitSrc=await session.requestHitTestSource({space:vs});
+  session.addEventListener('select',onSelect);
+  session.addEventListener('end',()=>{
+    renderer.setAnimationLoop(null);renderer.domElement.remove();hitSrc=null;
+    $('ov').classList.remove('on');$('home').style.display='';clear();
+  });
+  renderer.setAnimationLoop(loop);
+}
+function loop(t,frame){
+  if(frame&&hitSrc){
+    const hits=frame.getHitTestResults(hitSrc);
+    if(hits.length){
+      const pose=hits[0].getPose(renderer.xr.getReferenceSpace());
+      reticle.visible=true;reticle.matrix.fromArray(pose.transform.matrix);
+      if(!pts.length)$('guide').textContent=vertical?'床（下の端）に輪を合わせてタップ':'測りたい片方の端に輪を合わせてタップ';
+      if(pts.length===1){
+        const p=new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+        setLine(pts[0],p);show(dist(pts[0],p));
+      }
+    }else reticle.visible=false;
+  }
+  renderer.render(scene,camera);
+}
+function onSelect(){
+  if(!reticle.visible)return;
+  const p=new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+  if(pts.length>=2)clear();
+  pts.push(p);addMark(p);
+  if(pts.length===1)$('guide').textContent=vertical?'箱の天面に輪を合わせてタップ':'もう一方の端に輪を合わせてタップ';
+  else{lastVal=dist(pts[0],pts[1]);setLine(pts[0],pts[1]);show(lastVal);$('guide').textContent='記録するか、タップで次を測定'}
+}
+// ボタン操作でARのタップ（select）が発火しないようにする
+$('bot').addEventListener('beforexrselect',e=>e.preventDefault());
+$('bot').addEventListener('click',e=>{
+  const k=e.target.dataset.k;
+  if(k!=null&&lastVal!=null){rec[k]=lastVal*100;summary()}
+});
+$('vert').addEventListener('click',()=>{vertical=!vertical;$('vert').classList.toggle('on',vertical);clear()});
+$('reset').addEventListener('click',clear);
+$('quit').addEventListener('click',()=>session&&session.end());
+$('start').addEventListener('click',start);
+}
+</script>
+</body>
+</html>
